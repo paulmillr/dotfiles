@@ -2,7 +2,7 @@
 Colourful & robust security-minded configuration files and utilities for Mac, Linux and BSD.
 
 ```sh
-commit=b35a6a8d9b46ff5851502ba2bef38cfacc1013cd
+commit=8260b441ed5a24c35f0b52dbb1e95959b164157c
 git clone --no-checkout https://github.com/paulmillr/dotfiles.git "$HOME/Developer/personal/dotfiles"
 cd "$HOME/Developer/personal/dotfiles" && git reset --hard "$commit" && ./install.sh
 ```
