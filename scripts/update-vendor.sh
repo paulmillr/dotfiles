@@ -9,7 +9,7 @@ highlighting_target="$vendor_dir/highlighting"
 work_dir=''
 committed=0
 
-kept_completions='age certbot chromium cmake diskutil fallocate golang gpgconf gtk-launch httpie ipcmk ipcrm ipcs lscpu lsipc lslocks lslogins lsmem mcookie mkcert nano nftables node openssl playwright rev tox ufw uuidgen uuidparse virtualbox wdctl wg-quick'
+kept_completions='certbot cmake golang node openssl ufw virtualbox'
 
 cleanup() {
   status=$?
@@ -58,7 +58,7 @@ prune_completions() {
     [ -r "$source_dir/_$completion" ] ||
       die "Upstream no longer provides the required _$completion completion"
   done
-  [ "$count" -eq 33 ] || die "Expected 33 completions, retained $count"
+  [ "$count" -eq 7 ] || die "Expected 7 completions, retained $count"
 
   rm -rf -- \
     "$1/.git" \

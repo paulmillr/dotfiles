@@ -1,0 +1,2 @@
+# Trusted SSH signing keys for `git log` signature checks (%G? in format.pretty).
+# Format: <email> <key-type> <public-key>

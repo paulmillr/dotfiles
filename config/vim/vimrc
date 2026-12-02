@@ -143,14 +143,8 @@ nnoremap <Leader>k <C-w>k
 noremap <silent> <C-h> :bprev<CR>
 noremap <silent> <C-l> :bnext<CR>
 
-" <Leader>q Closes the current buffer
-nnoremap <silent> <Leader>q :Bclose<CR>
-
 " <Leader>Q Closes the current window
 nnoremap <silent> <Leader>Q <C-w>c
-
-" <Leader>Ctrl+q Force Closes the current buffer
-nnoremap <silent> <Leader><C-q> :Bclose!<CR>
 
 " `g f` will open the filepath under the cursor in current split
 " `Ctrl+w f` will open that same filepath in a horizontal split
@@ -192,14 +186,9 @@ augroup nerdtree_settings
 	autocmd FileType nerdtree setlocal foldcolumn=0
 	autocmd FileType nerdtree setlocal nocursorline
 	autocmd FileType nerdtree call matchadd('NERDTreeCursorFile', '.*\%#.*', 30)
-augroup END
-
-" Open NERDTree on startup and keep focus on the editing window.
-" When opening a directory, replace Vim's directory buffer with an empty
-" editing buffer so files open beside the persistent tree.
-augroup nerdtree_startup
-	autocmd!
-	autocmd VimEnter * if argc() > 0 && isdirectory(argv()[0]) | call g:NERDTreeCreator.CreateTabTree(argv()[0]) | wincmd p | enew | else | NERDTree | wincmd p | endif
+	" With cursorline off, that match is all that marks the cursor in the tree.
+	" Colorschemes that don't style it fall back to the menu selection colors.
+	autocmd ColorScheme * highlight default link NERDTreeCursorFile PmenuSel
 augroup END
 
 " Exit Vim when quitting a file leaves NERDTree as the only window.
@@ -240,12 +229,6 @@ augroup nerdtree_gitignored
 augroup END
 
 
-"------ NERDCommenter Options ------
-" Visual select text then use 'Leader c Leader' to comment the selection
-let g:NERDSpaceDelims = 1
-let g:NERDDefaultAlign = 'left'
-
-
 "------  Text Editing Utilities  ------
 " <Leader>T = Delete all Trailing space in file
 nmap <Leader>T :%s/\s\+$//<CR>
@@ -273,24 +256,6 @@ augroup terraform_file_settings
 	autocmd BufNewFile,BufRead *.tf setlocal filetype=terraform
 augroup END
 
-"------  Color Theme  ------
-
-" Keep Gruvbox's colors while using a true-black editor background.
-augroup gruvbox_true_black
-	autocmd!
-	autocmd ColorScheme gruvbox highlight Normal ctermbg=0 guibg=#000000
-	autocmd ColorScheme gruvbox highlight NormalNC ctermbg=0 guibg=#000000
-	autocmd ColorScheme gruvbox highlight EndOfBuffer ctermbg=0 guibg=#000000
-	autocmd ColorScheme gruvbox highlight FoldColumn ctermbg=0 guibg=#000000
-	autocmd ColorScheme gruvbox highlight VertSplit ctermbg=0 guibg=#000000
-	autocmd ColorScheme gruvbox highlight WinSeparator ctermbg=0 guibg=#000000
-	autocmd ColorScheme gruvbox highlight! link NERDTreeCursorFile Include
-	autocmd ColorScheme gruvbox highlight StatusLine cterm=NONE ctermfg=223 ctermbg=0 gui=NONE guifg=#ebdbb2 guibg=#000000
-	autocmd ColorScheme gruvbox highlight StatusLineNC cterm=NONE ctermfg=241 ctermbg=0 gui=NONE guifg=#665c54 guibg=#000000
-	autocmd ColorScheme gruvbox highlight StatusLineTerm cterm=NONE ctermfg=223 ctermbg=0 gui=NONE guifg=#ebdbb2 guibg=#000000
-	autocmd ColorScheme gruvbox highlight StatusLineTermNC cterm=NONE ctermfg=241 ctermbg=0 gui=NONE guifg=#665c54 guibg=#000000
-augroup END
-
 "------  Terminal Options  ------
 " Truecolor, except where it breaks highlighting: Apple Terminal renders
 " 24-bit SGR codes wrong, and old stock macOS vims lack the option
@@ -299,12 +264,7 @@ augroup END
 if has('termguicolors') && $TERM_PROGRAM !=# 'Apple_Terminal' && $TERM !=# 'linux'
 	set termguicolors
 endif
-" Use the same light/dark answer that the shell passes to bat and delta.  The
-" value is detected on the local Mac and forwarded over SSH in LC_TERM_BG;
-" unknown terminals retain the existing dark default.
-if $LC_TERM_BG ==# 'light'
-	colorscheme sailormoon
-else
-	colorscheme ice
-endif
+" Dispatch paints its own black background, so it stays readable even when the
+" terminal around Vim is light.
+colorscheme dispatch
 set mouse=a

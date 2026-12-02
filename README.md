@@ -2,40 +2,25 @@
 Colourful & robust security-minded configuration files and utilities for Mac, Linux and BSD.
 
 ```sh
-git clone https://github.com/paulmillr/dotfiles.git "$HOME/Developer/personal/dotfiles"
-cd "$HOME/Developer/personal/dotfiles"
-
-curl -s https://github.com/paulmillr.gpg | gpg --import
-[ "$(git log -1 --format=%GP)" = "78A89CD10959782E23FF8447697079DA6878B89B" ] || { echo 'commit is not signed with the expected key'; exit 1; }
-git show --stat --oneline HEAD
-
-./install.sh
+commit=b35a6a8d9b46ff5851502ba2bef38cfacc1013cd
+git clone --no-checkout https://github.com/paulmillr/dotfiles.git "$HOME/Developer/personal/dotfiles"
+cd "$HOME/Developer/personal/dotfiles" && git reset --hard "$commit" && ./install.sh
 ```
 
-The installer performs no network requests; it invokes `./scripts/link.sh` from its own checkout.
-Displaced paths are preserved as `.bak`, `.bak.1`, and so on.
+From an existing checkout, `./install.sh` links that checkout as it is. The checkout stays at the commit
+you named until you `git pull`. Displaced paths are preserved as `.bak`, `.bak.1`, and so on.
 
 ## Features
-<img width="957" height="551" alt="Image" src="
 
 ![](https://github.com/user-attachments/assets/e7ff10bc-26a8-4f26-8db8-644ab7e2863b)
 ![](https://github.com/user-attachments/assets/1970df75-80b6-4f04-816e-73be674b96dc)
 
-* **No external dependencies!** Great, when compared to oh-my-zsh or prezto.
-* Auto-completion & syntax highlighing for zsh
-* Security-minded:
-    * The branch names, archives, directory names, and other local users are assumed hostile.
-    * The installer doesn't do network and is verifiable / reversible.
+* No deps
+* zsh auto-completion & syntax highlighting
+* Security-focused (branch names, archives, dir names, other users)
     * git offers exactly ONE key to git hosts via `IdentitiesOnly=yes`
     * git log shows signature status
     * Telemetry is disabled to known scripts via env vars like `DO_NOT_TRACK=1`
-* `home` has tiny files installed into `$HOME` - `zshrc`, `bashrc`, `gitconfig`
-* `config/` has all the important parts:
-    * `shell/` - zsh & bash setup + extra helper functions
-    * `git/` - git log formatting
-    * `vim/` - turns vim into full-fledged mini-IDE, with tree view and other plugins
-    * `terminal-themes/` - color scheme for apple terminal, iterm and ghostty (where it's shipped by default)
-    * `ghostty/`, `vscode/` - some settings for terminal and editor
 
 ## Git setup
 

@@ -85,14 +85,6 @@ backup_existing() {
   mv "$to" "$backup"
 }
 
-backup_file() {
-  to="$1"
-  next_backup_path "$to"
-
-  echo "Backing up '$to' to '$backup'"
-  cp -p "$to" "$backup"
-}
-
 link() {
   from="$1"
   to="$2"
@@ -153,34 +145,6 @@ copy_file() {
   cp "$from" "$to"
 }
 
-ensure_line() {
-  file="$1"
-  line="$2"
-
-  if [ -f "$file" ] && grep -Fqx "$line" "$file"; then
-    return 0
-  fi
-
-  if path_exists "$file"; then
-    if [ -d "$file" ] && [ ! -L "$file" ]; then
-      report_conflict "$file"
-      return 0
-    fi
-    if [ "$overwrite" -eq 0 ]; then
-      report_conflict "$file"
-      return 0
-    fi
-    if [ -f "$file" ]; then
-      backup_file "$file"
-    else
-      backup_existing "$file"
-    fi
-  fi
-
-  echo "Adding dotfiles include to '$file'"
-  printf '\n%s\n' "$line" >> "$file"
-}
-
 for location in "$dotfiles"/home/.*; do
   [ -f "$location" ] || continue
   file="${location##*/}"
@@ -196,31 +160,20 @@ copy_file "$dotfiles/home/.gitconfig" "$HOME/.gitconfig"
 copy_file "$dotfiles/home/.npmrc" "$HOME/.npmrc"
 
 link "$dotfiles/config/vim" "$HOME/.vim"
-unm="$(uname)"
-if [ "$unm" = 'Darwin' ]; then
-  ghostty_dir="$HOME/Library/Application Support/com.mitchellh.ghostty"
-  mkdir -p "$ghostty_dir"
-  link "$dotfiles/config/ghostty/config" "$ghostty_dir/dotfiles.ghostty"
 
-  # Ghostty loads its macOS config after its XDG config. Include our settings
-  # from the active macOS file so an existing Command+C binding cannot override
-  # them, while preserving the rest of the user's Ghostty configuration.
-  if [ -f "$ghostty_dir/config" ]; then
-    ghostty_config="$ghostty_dir/config"
-  else
-    ghostty_config="$ghostty_dir/config.ghostty"
+# bat and delta load custom themes only from bat's compiled cache, so link the
+# theme where `bat cache --build` looks for it and rebuild the cache. Debian
+# and Ubuntu name the executable batcat.
+bat_themes="${XDG_CONFIG_HOME:-$HOME/.config}/bat/themes"
+mkdir -p "$bat_themes"
+link "$dotfiles/config/bat/themes/dispatch.tmTheme" "$bat_themes/dispatch.tmTheme"
+for bat in bat batcat; do
+  if command -v "$bat" > /dev/null 2>&1; then
+    echo "Building the $bat theme cache"
+    "$bat" cache --build > /dev/null || echo "Could not build the $bat theme cache" >&2
+    break
   fi
-  ghostty_include='config-file = dotfiles.ghostty'
-  ensure_line "$ghostty_config" "$ghostty_include"
-
-  vsdir="$HOME/Library/Application Support/Code/User"
-else
-  vsdir="${XDG_CONFIG_HOME:-$HOME/.config}/Code/User"
-fi
-
-if [ -d "$vsdir" ]; then
-  link "$dotfiles/config/vscode/settings.json" "$vsdir/settings.json"
-fi
+done
 
 if [ "$had_conflicts" -ne 0 ]; then
   echo "" >&2

@@ -7,9 +7,8 @@ These plugins are checked in as ordinary source files, not Git submodules:
 
 Only runtime files and upstream licenses are retained. `zsh-completions` keeps
 a curated set of definitions for commands present on the reference machine,
-plus these explicitly retained commands: `certbot`, `chromium`, `cmake`,
-`diskutil`, `golang`, `httpie`, `mkcert`, `nftables`, `playwright`, `tox`,
-`ufw`, and `virtualbox`. `zsh-syntax-highlighting` keeps its loader and the
+plus these explicitly retained commands: `certbot`, `cmake`, `golang`, `ufw`,
+and `virtualbox`. `zsh-syntax-highlighting` keeps its loader and the
 `main` highlighter selected by `zshrc.zsh`; its other highlighters are
 intentionally omitted.
 

@@ -7,10 +7,10 @@ dotfiles=$(CDPATH='' cd "$script_dir/.." && pwd -P)
 test -d "$dotfiles/config/shell/zsh/vendor/completions/src"
 test -r "$dotfiles/config/shell/zsh/vendor/completions/LICENSE"
 test -x "$dotfiles/scripts/update-vendor.sh"
-for completion in certbot chromium cmake diskutil golang httpie mkcert nftables playwright tox ufw virtualbox; do
+for completion in certbot cmake golang ufw virtualbox; do
   test -r "$dotfiles/config/shell/zsh/vendor/completions/src/_$completion"
 done
-test "$(find "$dotfiles/config/shell/zsh/vendor/completions/src" -type f | wc -l)" -eq 33
+test "$(find "$dotfiles/config/shell/zsh/vendor/completions/src" -type f | wc -l)" -eq 7
 test -r "$dotfiles/config/shell/zsh/vendor/highlighting/zsh-syntax-highlighting.zsh"
 test -x "$dotfiles/scripts/git-log-format.sh"
 test -r "$dotfiles/config/shell/zsh/vendor/highlighting/highlighters/main/main-highlighter.zsh"
@@ -31,7 +31,6 @@ sh -n \
   "$dotfiles/scripts/macos/defaults.sh" \
   "$dotfiles/scripts/update-vendor.sh"
 grep -F 'sh "$repo/scripts/link.sh" --overwrite' "$dotfiles/install.sh" >/dev/null
-! grep -F 'git clone' "$dotfiles/install.sh" >/dev/null
 ! grep -E 'curl[^|]*\|[[:space:]]*(ba|z)?sh' "$dotfiles/README.md" >/dev/null
 grep -F "shellescape(v:val)" \
   "$dotfiles/config/vim/pack/navigation/start/nerdtree-git-plugin/autoload/gitstatus/job.vim" >/dev/null
@@ -51,7 +50,7 @@ test_repo="$test_home/Developer/personal/dotfiles"
 prompt_repo="$test_root/prompt-repo"
 prompt_branch='$(printf${IFS}PROMPT_INJECTION)%F{red}'
 
-mkdir -p "$test_repo" "$test_home/.config/Code/User"
+mkdir -p "$test_repo"
 git init -q "$prompt_repo"
 git -C "$prompt_repo" symbolic-ref HEAD "refs/heads/$prompt_branch"
 cp -R \
@@ -66,35 +65,20 @@ HOME="$test_home" sh "$test_repo/install.sh"
 test -L "$test_home/.zshrc"
 test ! -e "$test_home/.bashrc"
 test -L "$test_home/.vim"
-test -L "$test_home/.config/Code/User/settings.json"
+test -L "$test_home/.config/bat/themes/dispatch.tmTheme"
 
-# Shared environment setup behaves identically in Bash and Zsh, including
-# recovery of the terminal background cached by a normal SSH login.
+# Shared environment setup behaves identically in Bash and Zsh. bat (and delta
+# through it) uses the dispatch theme once bat's cache exists, and the built-in
+# ansi theme before that.
 shared="$test_repo/config/shell/shared.sh"
 HOME="$test_home" \
 XDG_CACHE_HOME="$test_root/cache-bash" \
-SSH_CONNECTION=1 \
-HERDR_ENV= \
-LC_TERM_BG=light \
 DOTFILES_SHARED="$shared" \
 bash --noprofile --norc -c '
   . "$DOTFILES_SHARED" || exit 1
   test "$dev" = "$HOME/Developer" || exit 1
   test "$pm" = "$HOME/Developer/personal" || exit 1
-  test "$BAT_THEME" = "$BAT_THEME_LIGHT" || exit 1
-  test "$DELTA_FEATURES" = "+light-mode" || exit 1
-'
-HOME="$test_home" \
-XDG_CACHE_HOME="$test_root/cache-bash" \
-SSH_CONNECTION=1 \
-HERDR_ENV=1 \
-DOTFILES_SHARED="$shared" \
-bash --noprofile --norc -c '
-  unset LC_TERM_BG
-  . "$DOTFILES_SHARED" || exit 1
-  test "$LC_TERM_BG" = light || exit 1
-  test "$BAT_THEME" = "$BAT_THEME_LIGHT" || exit 1
-  test "$DELTA_FEATURES" = "+light-mode" || exit 1
+  test "$BAT_THEME" = ansi || exit 1
 '
 HOME="$test_home" \
 PROMPT_REPO="$prompt_repo" \
@@ -111,30 +95,16 @@ bash --noprofile --norc -ic '
   rendered=${PS1@P}
   [[ "$rendered" == *'\''$(printf${IFS}PROMPT_INJECTION)'\''* ]] || exit 1
 '
+mkdir -p "$test_root/cache-zsh/bat"
+: > "$test_root/cache-zsh/bat/themes.bin"
 HOME="$test_home" \
 XDG_CACHE_HOME="$test_root/cache-zsh" \
-SSH_CONNECTION=1 \
-HERDR_ENV= \
-LC_TERM_BG=light \
 DOTFILES_SHARED="$shared" \
 zsh -dfc '
   source "$DOTFILES_SHARED" || exit 1
   test "$dev" = "$HOME/Developer" || exit 1
   test "$pm" = "$HOME/Developer/personal" || exit 1
-  test "$BAT_THEME" = "$BAT_THEME_LIGHT" || exit 1
-  test "$DELTA_FEATURES" = "+light-mode" || exit 1
-'
-HOME="$test_home" \
-XDG_CACHE_HOME="$test_root/cache-zsh" \
-SSH_CONNECTION=1 \
-HERDR_ENV=1 \
-DOTFILES_SHARED="$shared" \
-zsh -dfc '
-  unset LC_TERM_BG
-  source "$DOTFILES_SHARED" || exit 1
-  test "$LC_TERM_BG" = light || exit 1
-  test "$BAT_THEME" = "$BAT_THEME_LIGHT" || exit 1
-  test "$DELTA_FEATURES" = "+light-mode" || exit 1
+  test "$BAT_THEME" = dispatch || exit 1
 '
 
 # git log owns the formatting; gl is its ten-commit shorthand.
@@ -183,12 +153,15 @@ blue=$(printf '\033[34m')
 reset=$(printf '\033[m')
 git_log_color_output=$(
   printf '%s\n' \
-    "${gray}deadbeef${reset} ${green}U${reset} Trusted ${blue}(8/21/$(date +%y))${reset} ${gray}ME${reset}${yellow} [HEAD, main]${reset}" \
+    "${gray}deadbeef${reset} ${green}G${reset} Trusted ${blue}(8/21/$(date +%y))${reset} ${gray}ME${reset}${yellow} [HEAD, main]${reset}" \
+    "${gray}89abcdef${reset} ${green}U${reset} Untrusted ${blue}(3/4/99)${reset} ${gray}Other Author${reset}" \
     "${gray}01234567${reset} ${green}N${reset} Unsigned ${blue}(1/2/99)${reset} ${gray}Other Author${reset}" |
     "$test_repo/scripts/git-log-format.sh"
 )
 printf '%s\n' "$git_log_color_output" |
   grep -F "${green}✓${reset} Trusted ${blue}(8/21)${reset}${yellow} [HEAD, main]${reset}" >/dev/null
+printf '%s\n' "$git_log_color_output" |
+  grep -F "${gray}89abcdef${reset} Untrusted ${blue}(3/4/99)${reset} ${gray}Other Author${reset}" >/dev/null
 printf '%s\n' "$git_log_color_output" |
   grep -F "${gray}01234567${reset} Unsigned ${blue}(1/2/99)${reset} ${gray}Other Author${reset}" >/dev/null
 gl_output=$(
@@ -311,9 +284,65 @@ if command -v vim >/dev/null 2>&1; then
     test "$?" -ne 42
   fi
   HOME="$test_home" vim -Nu "$test_home/.vim/vimrc" -n -es -i NONE \
-    -c 'colorscheme prismatic' \
-    -c 'if g:colors_name !=# "prismatic" | cquit | endif' \
+    -c 'colorscheme dispatch' \
+    -c 'if g:colors_name !=# "dispatch" | cquit | endif' \
     -c 'qa!'
 fi
+
+# Run without a checkout beside it, install.sh clones one at exactly the
+# commit it is given: later commits on the server must not reach $HOME, and
+# anything other than the full ID of a commit in the clone is refused.
+pinned_repo="$test_root/pinned-repo"
+mkdir "$pinned_repo"
+cp -R "$dotfiles/config" "$dotfiles/home" "$dotfiles/scripts" "$pinned_repo/"
+git init -q -b main "$pinned_repo"
+(
+  cd "$pinned_repo"
+  git config user.name 'Test User'
+  git config user.email 'test@example.com'
+  git add -A
+  git -c commit.gpgSign=false commit -q -m 'Pinned commit'
+  printf '%s\n' 'touch "$HOME/later-commit-ran"' >> scripts/link.sh
+  git -c commit.gpgSign=false commit -q -a -m 'Later commit'
+)
+pinned_commit=$(git -C "$pinned_repo" rev-parse 'HEAD^')
+
+bootstrap() {
+  bootstrap_home="$1"
+  mkdir -p "$bootstrap_home"
+  (
+    cd "$test_root"
+    HOME="$bootstrap_home" DOTFILES_REPO="$pinned_repo" \
+      sh -s -- "$2" < "$dotfiles/install.sh"
+  ) > "$test_root/bootstrap.log" 2>&1
+}
+
+refused_home="$test_root/refused-home"
+for refused_commit in '' main "$(printf '%s' "$pinned_commit" | cut -c1-12)" \
+    0123456789abcdef0123456789abcdef01234567; do
+  if bootstrap "$refused_home" "$refused_commit"; then
+    echo "Expected install.sh to refuse the commit '$refused_commit'" >&2
+    exit 1
+  fi
+  grep -F 'Nothing was installed.' "$test_root/bootstrap.log" >/dev/null
+  test ! -e "$refused_home/Developer/personal/dotfiles"
+  test ! -e "$refused_home/.zshrc"
+  test -z "$(find "$refused_home" -name '.dotfiles-install.*')"
+done
+
+# Directories above the checkout that were created group-writable are closed,
+# or zshrc.zsh would refuse to source anything from the checkout.
+pinned_home="$test_root/pinned-home"
+mkdir -p "$pinned_home/Developer"
+chmod 775 "$pinned_home" "$pinned_home/Developer"
+if ! bootstrap "$pinned_home" "$pinned_commit"; then
+  cat "$test_root/bootstrap.log" >&2
+  exit 1
+fi
+test -L "$pinned_home/.zshrc"
+test "$(git -C "$pinned_home/Developer/personal/dotfiles" rev-parse HEAD)" = "$pinned_commit"
+test ! -e "$pinned_home/later-commit-ran"
+test -z "$(find "$pinned_home" "$pinned_home/Developer" "$pinned_home/Developer/personal" \
+  -prune \( -perm -020 -o -perm -002 \))"
 
 echo 'Smoke tests passed.'

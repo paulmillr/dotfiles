@@ -25,6 +25,17 @@
   diffFilter = ~/Developer/personal/dotfiles/scripts/git-pager.sh --color-only
 [delta]
   navigate = true
+  # Terminal palette colors only, like BAT_THEME in config/shell/shared.sh, so
+  # diffs follow the terminal's dark or light theme. delta then never queries
+  # the terminal's background, which times out over ssh and races less.
+  detect-dark-light = never
+  minus-style = red
+  minus-emph-style = red reverse
+  minus-empty-line-marker-style = red reverse
+  plus-style = green
+  plus-emph-style = green reverse
+  plus-empty-line-marker-style = green reverse
+  blame-palette = normal
 [merge]
   conflictstyle = zdiff3
 [mergetool]
@@ -38,11 +49,5 @@
 #  whitespace = red reverse
 [advice]
   statusHints = false
-# Selected via DELTA_FEATURES in config/shell/shared.sh, which follows
-# LC_TERM_BG alongside BAT_THEME. An explicit light/dark also makes delta skip
-# its OSC 11 background query, which times out over ssh and races `less` when
-# delta is a diffFilter.
-[delta "light-mode"]
-  light = true
-[delta "dark-mode"]
-  dark = true
+[gpg "ssh"]
+  allowedSignersFile = ~/Developer/personal/dotfiles/config/git/allowed_signers
