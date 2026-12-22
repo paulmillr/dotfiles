@@ -8,9 +8,10 @@
 //                                      (a version below npm's `latest`, e.g. a
 //                                      1.x fix after 2.x shipped, is published by
 //                                      CI under dist-tag legacy-v<major>)
-//   git-release.mjs approve [<pkg>] [--otp <code>]
-//                                      review + approve a CI-staged npm publish
-//                                      (without <pkg>: list all staged packages)
+//   git-release.mjs approve [<pkg>|<version>] [--otp <code>]
+//                                      review a staged npm publish by package,
+//                                      or by version for ./package.json's name
+//                                      (no argument: list all staged packages)
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -177,11 +178,11 @@ function ask(prompt) {
   });
 }
 
-function readJson(file) {
+function readJson(file, command = 'git_release') {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (err) {
-    fail(`git_release: could not read ${file}: ${err.message}`);
+    fail(`${command}: could not read ${file}: ${err.message}`);
     return null;
   }
 }
@@ -201,10 +202,10 @@ function utcDateEnv() {
 // its release, prerelease identifiers compare numerically when both are
 // numbers. Build metadata is ignored. Unparseable versions compare as equal,
 // which callers treat as "not lower", i.e. the old non-legacy behavior.
+const VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/;
 function compareVersions(a, b) {
-  const parse = (v) => /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(String(v));
-  const pa = parse(a);
-  const pb = parse(b);
+  const pa = VERSION.exec(a);
+  const pb = VERSION.exec(b);
   if (!pa || !pb) return 0;
   for (let i = 1; i <= 3; i++) {
     const diff = Number(pa[i]) - Number(pb[i]);
@@ -892,7 +893,7 @@ async function release(args) {
 // the package's staged versions, downloads the chosen tarball, verifies its
 // shasum against the staged metadata, diffs it against the latest published
 // release with bismar, then approves (publishes) or rejects it.
-// Without a package argument: one line per package with something staged,
+// Without a positional argument: one line per package with something staged,
 // with the staged-version count and the newest staged version.
 async function listStaged() {
   const list = runNetwork('npm', ['stage', 'list', '--json'], { settled: npmAuthError });
@@ -938,7 +939,7 @@ async function listStaged() {
         `  ${c.gray}newest ${newest.version}  ${created}${c.reset}\n`
     );
   }
-  process.stdout.write(`\n  ${c.gray}git_release_approve <package> to review${c.reset}\n\n`);
+  process.stdout.write(`\n  ${c.gray}To review, run git_release_approve <package> or, from its directory, git_release_approve <version>.${c.reset}\n\n`);
   return 0;
 }
 
@@ -959,16 +960,26 @@ async function approve(args) {
     }
   }
   if (positional.length > 1) {
-    fail('Usage: git_release_approve [<package>] [--otp <code>]');
+    fail('Usage: git_release_approve [<package>|<version>] [--otp <code>]');
     return 2;
   }
-  const nameArg = positional[0];
-  if (!nameArg) return listStaged();
+  const target = positional[0];
+  if (!target) return listStaged();
+  const requestedVersion = VERSION.test(target) ? target.replace(/^v/, '') : '';
+  let npmName = target;
+  if (requestedVersion) {
+    const pkg = readJson('package.json', 'git_release_approve');
+    if (!pkg) return 1;
+    if (typeof pkg.name !== 'string' || !pkg.name.trim()) {
+      fail('git_release_approve: package.json in current directory has no package name');
+      return 1;
+    }
+    npmName = pkg.name;
+  }
   if (!commandExists('bismar')) {
     fail('git_release_approve: bismar is not installed; run: npm install -g bismar');
     return 1;
   }
-  const npmName = nameArg;
 
   process.stdout.write(`\n  ${c.bold}${npmName}${c.reset}\n\n`);
 
@@ -987,11 +998,12 @@ async function approve(args) {
     note(list.out);
     return 1;
   }
-  items.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+  if (requestedVersion) items = items.filter((item) => item.version === requestedVersion);
   if (items.length === 0) {
-    bad(`nothing is staged for ${npmName}`);
+    bad(requestedVersion ? `${npmName}@${requestedVersion} is not staged` : `nothing is staged for ${npmName}`);
     return 1;
   }
+  items.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
   ok('staged versions', String(items.length));
 
   const describe = (item) => ({
@@ -1162,7 +1174,7 @@ if (subcommand === 'release') {
 } else if (subcommand === 'approve') {
   code = await approve(rest);
 } else {
-  fail('Usage: git-release.mjs release <tag> | approve [<package>] [--otp <code>]');
+  fail('Usage: git-release.mjs release <tag> | approve [<package>|<version>] [--otp <code>]');
   code = 2;
 }
 rl?.close();
