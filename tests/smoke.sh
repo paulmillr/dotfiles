@@ -189,26 +189,79 @@ case "$(printf '%s\n' "$gl_output" | sed -n '2p')" in
     exit 1
     ;;
 esac
-git_raw_output=$(
+(
   cd "$gl_repo"
-  HOME="$test_home" DOTFILES_SHARED="$shared" bash --noprofile --norc -c '
-    . "$DOTFILES_SHARED" || exit 1
-    git_raw
-  '
+  printf 'third\n' >> tracked
+  git add tracked
+  GIT_AUTHOR_DATE='2011-06-02T23:50:00+0300' GIT_COMMITTER_DATE='2011-06-02T23:50:00+0300' \
+    git -c commit.gpgSign=false commit -q -m 'Third commit' \
+    -m 'Body line one.
+Body line two.' -m 'Second paragraph.' \
+    -m 'Co-authored-by: Other Author <other@example.com>'
 )
-case "$(printf '%s\n' "$git_raw_output" | sed -n '1p')" in
-  *' [HEAD, main, origin/main]') ;;
-  *)
-    echo 'Expected git_raw to append branch references' >&2
+# Four lines per commit (three without a description): hash, author and
+# refs, dates, the subject, then the description joined into one line, with
+# a blank line between commits.
+for git_raw_shell in bash zsh; do
+  command -v "$git_raw_shell" >/dev/null 2>&1 || continue
+  case "$git_raw_shell" in
+    bash) git_raw_flags='--noprofile --norc' ;;
+    zsh) git_raw_flags='-f' ;;
+  esac
+  git_raw_output=$(
+    cd "$gl_repo"
+    # shellcheck disable=SC2086
+    HOME="$test_home" DOTFILES_SHARED="$shared" "$git_raw_shell" $git_raw_flags -c '
+      . "$DOTFILES_SHARED" || exit 1
+      git_raw
+    '
+  )
+  git_raw_line() { printf '%s\n' "$git_raw_output" | sed -n "$1p"; }
+  case "$(git_raw_line 1)" in
+    *' by Test User <test@example.com> [HEAD, main]') ;;
+    *)
+      echo "Expected git_raw ($git_raw_shell) to print author and refs on line one" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$(git_raw_line 2)" != '    6/2/2011 23:50 +0300' ]; then
+    echo "Expected git_raw ($git_raw_shell) to print the date as 6/2/2011 23:50 +0300 on line two" >&2
     exit 1
-    ;;
-esac
-case "$(printf '%s\n' "$git_raw_output" | sed -n '2p')" in
-  *'['*)
-    echo 'Expected git_raw to omit empty decorations' >&2
+  fi
+  if [ "$(git_raw_line 3)" != '    Third commit' ]; then
+    echo "Expected git_raw ($git_raw_shell) to print the subject on line three" >&2
     exit 1
-    ;;
-esac
+  fi
+  if [ "$(git_raw_line 4)" != '    Body line one. Body line two. Second paragraph. Co-authored-by: Other Author <other@example.com>' ]; then
+    echo "Expected git_raw ($git_raw_shell) to print the description on line four" >&2
+    exit 1
+  fi
+  if [ -n "$(git_raw_line 5)" ] || [ -n "$(git_raw_line 9)" ]; then
+    echo "Expected git_raw ($git_raw_shell) to separate commits with a blank line" >&2
+    exit 1
+  fi
+  case "$(git_raw_line 6)" in
+    *' [origin/main]') ;;
+    *)
+      echo "Expected git_raw ($git_raw_shell) to print three lines for a commit without a description" >&2
+      exit 1
+      ;;
+  esac
+  case "$(git_raw_line 10)" in
+    *'['*)
+      echo "Expected git_raw ($git_raw_shell) to omit empty decorations" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$(git_raw_line 12)" != '    First commit' ]; then
+    echo "Expected git_raw ($git_raw_shell) to print the first commit's subject last" >&2
+    exit 1
+  fi
+  if [ "$(printf '%s\n' "$git_raw_output" | wc -l | tr -d ' ')" != 12 ]; then
+    echo "Expected git_raw ($git_raw_shell) to print 4 + 1 + 3 + 1 + 3 lines" >&2
+    exit 1
+  fi
+done
 
 # A second default run is idempotent when every destination is already current.
 HOME="$test_home" sh "$test_repo/scripts/link.sh"

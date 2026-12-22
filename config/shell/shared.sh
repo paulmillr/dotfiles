@@ -35,6 +35,7 @@ _color_yellow=$'\033[33m'
 _color_blue=$'\033[34m'
 _color_bold_blue=$'\033[1;34m'
 _color_gray=$'\033[38;5;8m'
+_color_dim=$'\033[2m'
 _color_reset=$'\033[0m'
 _color_cyan=$'\033[35m'
 
@@ -427,26 +428,39 @@ git_cherry() {
 }
 alias cherry=git_cherry
 
+# Four lines per commit: hash, author and refs; dates; the subject; then
+# the dimmed description (the full body, trailers included) joined into one
+# line. Commits without a description get three lines; a blank line
+# separates commits.
 git_raw() {
-  local hash name email author_date committer_date title decorations coauthors refs sep
-  local gray="$_color_gray" blue="$_color_blue" yellow="$_color_yellow" reset="$_color_reset"
-  [ -t 1 ] || { gray=''; blue=''; yellow=''; reset=''; }
+  local hash name email author_date committer_date title decorations body refs dates month rest sep rs gap=''
+  local dim="$_color_dim" blue="$_color_blue" yellow="$_color_yellow" reset="$_color_reset"
+  [ -t 1 ] || { dim=''; blue=''; yellow=''; reset=''; }
 
   sep=$(printf '\037')
-  git log -10 --pretty='tformat:%H%x1f%an%x1f%ae%x1f%ad%x1f%cd%x1f%s%x1f%(decorate:prefix=,suffix=,separator=%x2C ,pointer=%x2C ,tag=tag: )%x1f%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x2C )' --date=format:'%Y-%m-%dT%H:%M:%S%z' "$@" |
-    while IFS="$sep" read -r hash name email author_date committer_date title decorations coauthors; do
+  rs=$(printf '\036')
+  git log -10 --pretty='tformat:%H%x1f%an%x1f%ae%x1f%ad%x1f%cd%x1f%s%x1f%(decorate:prefix=,suffix=,separator=%x2C ,pointer=%x2C ,tag=tag: )%x1f%b%x1e' --date=format:'%m/%d/%Y %H:%M %z' "$@" |
+    while IFS="$sep" read -r -d "$rs" hash name email author_date committer_date title decorations body; do
+      # tformat ends each record with a newline after the separator.
+      hash=${hash#"
+"}
+      # 06/02/2011 23:50 +0300 -> 6/2/2011 23:50 +0300 (strftime's %-m is not portable).
+      month=${author_date%%/*} rest=${author_date#*/}
+      author_date=${month#0}/${rest#0}
+      month=${committer_date%%/*} rest=${committer_date#*/}
+      committer_date=${month#0}/${rest#0}
       refs=''
       [ -z "$decorations" ] || refs=" ${yellow}[${decorations}]${reset}"
-      [ -z "$coauthors" ] || coauthors=" + $coauthors"
-      if [ "$author_date" = "$committer_date" ]; then
-        printf '%s%s%s %s %s(%s)%s %s%s <%s>%s%s%s\n' \
-          "$gray" "$hash" "$reset" "$title" \
-          "$blue" "$author_date" "$reset" "$gray" "$name" "$email" "$coauthors" "$reset" "$refs"
-      else
-        printf '%s%s%s %s %s(%s, cmt=%s)%s %s%s <%s>%s%s%s\n' \
-          "$gray" "$hash" "$reset" "$title" \
-          "$blue" "$author_date" "$committer_date" "$reset" "$gray" "$name" "$email" "$coauthors" "$reset" "$refs"
-      fi
+      dates=$author_date
+      [ "$author_date" = "$committer_date" ] || dates="$author_date (cmt=$committer_date)"
+      body=$(printf '%s\n' "$body" | awk 'NF { $1 = $1; printf "%s%s", sep, $0; sep = " " }')
+      printf '%s%s%s%s %sby %s <%s>%s%s\n' \
+        "$gap" "$yellow" "$hash" "$reset" "$dim" "$name" "$email" "$reset" "$refs"
+      printf '    %s%s%s\n' "$blue" "$dates" "$reset"
+      printf '    %s\n' "$title"
+      [ -z "$body" ] || printf '    %s%s%s\n' "$dim" "$body" "$reset"
+      gap='
+'
     done
 }
 

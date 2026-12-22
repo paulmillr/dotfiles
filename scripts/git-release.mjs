@@ -5,6 +5,9 @@
 // JSON wrangling, which shell handles poorly. Node builtins only, no deps.
 //
 //   git-release.mjs release <tag>      commit, tag, push, GitHub release
+//                                      (a version below npm's `latest`, e.g. a
+//                                      1.x fix after 2.x shipped, is published by
+//                                      CI under dist-tag legacy-v<major>)
 //   git-release.mjs approve [<pkg>] [--otp <code>]
 //                                      review + approve a CI-staged npm publish
 //                                      (without <pkg>: list all staged packages)
@@ -194,6 +197,37 @@ function utcDateEnv() {
   };
 }
 
+// Minimal semver ordering (no deps): numeric x.y.z, a prerelease sorts below
+// its release, prerelease identifiers compare numerically when both are
+// numbers. Build metadata is ignored. Unparseable versions compare as equal,
+// which callers treat as "not lower", i.e. the old non-legacy behavior.
+function compareVersions(a, b) {
+  const parse = (v) => /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(String(v));
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return 0;
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(pa[i]) - Number(pb[i]);
+    if (diff) return Math.sign(diff);
+  }
+  if (!pa[4] || !pb[4]) return pa[4] ? -1 : pb[4] ? 1 : 0;
+  const ia = pa[4].split('.');
+  const ib = pb[4].split('.');
+  for (let i = 0; i < Math.max(ia.length, ib.length); i++) {
+    if (ia[i] === undefined) return -1;
+    if (ib[i] === undefined) return 1;
+    const na = /^\d+$/.test(ia[i]);
+    const nb = /^\d+$/.test(ib[i]);
+    if (na && nb && Number(ia[i]) !== Number(ib[i])) return Math.sign(Number(ia[i]) - Number(ib[i]));
+    if (na !== nb) return na ? -1 : 1;
+    if (!na && ia[i] !== ib[i]) return ia[i] < ib[i] ? -1 : 1;
+  }
+  return 0;
+}
+
+const majorOf = (v) => String(v).replace(/^v/, '').split('.')[0];
+const LEGACY_TAG = /^legacy-v\d+$/;
+
 const sha1 = (buf) => createHash('sha1').update(buf).digest('hex');
 const seconds = (since) => `${Math.round((Date.now() - since) / 1000)}s`;
 
@@ -372,6 +406,38 @@ function githubCiState() {
   return { summary: `${runs.length} check${runs.length === 1 ? '' : 's'} on ${shortSha}` };
 }
 
+// AI-assistant attribution in the commits a release would ship: everything
+// since the last version tag reachable from HEAD (the whole history on a first
+// release). Flags trailers naming an assistant (e.g. 'Co-Authored-By: Claude
+// Fable 5.2 <noreply@anthropic.com>'), "Generated with Claude Code" footers,
+// and assistant author/committer identities. Plain mentions in the subject or
+// body ("add CLAUDE.md") are left alone. Returns { base, commits, hits, error }.
+const AI_NAME = /\b(claude|anthropic|openai|chatgpt|codex|copilot|gemini|cursor ?agent)\b|@anthropic\.com|@openai\.com/i;
+const AI_FOOTER = /generated (with|by) .*\b(claude|codex|copilot|gemini|chatgpt)\b|claude\.ai\/code|claude\.com\/claude-code/i;
+const TRAILER = /^\s*[A-Za-z][\w-]*-by\s*:/i;
+
+function aiAttributions() {
+  const desc = run('git', ['describe', '--tags', '--abbrev=0', '--match', '[0-9]*', '--match', 'v[0-9]*', 'HEAD']);
+  const base = desc.status === 0 ? desc.stdout.trim() : '';
+  const range = base ? `${base}..HEAD` : 'HEAD';
+  // NUL between fields, RS between commits; neither can appear in a message.
+  const log = run('git', ['log', '--format=%h%x00%an <%ae>%x00%cn <%ce>%x00%s%x00%B%x1e', range]);
+  if (log.status !== 0) return { base, commits: 0, hits: [], error: log.out };
+  const records = log.stdout.split('\x1e').map((r) => r.replace(/^\n/, '')).filter(Boolean);
+  const hits = [];
+  for (const record of records) {
+    const [hash, author, committer, subject, body = ''] = record.split('\x00');
+    const found = [];
+    if (AI_NAME.test(author)) found.push(`author: ${author}`);
+    if (committer !== author && AI_NAME.test(committer)) found.push(`committer: ${committer}`);
+    for (const line of body.split('\n')) {
+      if ((TRAILER.test(line) && AI_NAME.test(line)) || AI_FOOTER.test(line)) found.push(line.trim());
+    }
+    if (found.length) hits.push(`${hash} ${subject}\n${found.map((f) => `    ${f}`).join('\n')}`);
+  }
+  return { base, commits: records.length, hits };
+}
+
 function originHttpsUrl() {
   let url = run('git', ['remote', 'get-url', 'origin']).stdout.trim();
   url = url.replace(/\.git$/, '');
@@ -521,6 +587,28 @@ async function release(args) {
     }
   }
 
+  // Commits since the last version must not credit an AI assistant. Pushed
+  // offenders need a history rewrite, which this script will not do for you.
+  pending('no ai attribution');
+  const ai = aiAttributions();
+  const since = ai.base ? `since ${ai.base}` : 'in history';
+  if (ai.error) {
+    bad('could not scan commits for ai attribution');
+    note(ai.error);
+    failed = true;
+  } else if (ai.hits.length === 0) {
+    ok('no ai attribution', `${ai.commits} commit${ai.commits === 1 ? '' : 's'} ${since}`);
+  } else {
+    bad(`${ai.hits.length} commit${ai.hits.length === 1 ? '' : 's'} ${since} credit an ai assistant`);
+    note(ai.hits.join('\n'));
+    note(
+      `strip with: git rebase -i ${ai.base || '--root'} (reword), or\n` +
+        `git filter-branch -f --msg-filter "grep -viE '^[a-z-]+-by:.*(claude|anthropic)'" ${ai.base ? `${ai.base}..HEAD` : 'HEAD'}\n` +
+        'then force-push if the commits were already pushed'
+    );
+    failed = true;
+  }
+
   pending(`tag ${tag} free`);
   if (run('git', ['rev-parse', '-q', '--verify', `refs/tags/${tag}`]).status === 0) {
     bad(`tag ${tag} already exists locally`);
@@ -600,6 +688,67 @@ async function release(args) {
     failed = true;
   }
 
+  // CI publishes with a bare `npm stage publish`, so package.json's
+  // publishConfig.tag is the only thing deciding the dist-tag. A version below
+  // npm's `latest` (a 1.x fix after 2.x shipped) must carry legacy-v<major>,
+  // or npm refuses to move `latest` backwards and the CI publish fails after
+  // the tag and GitHub release already exist. Conversely a legacy tag left in
+  // package.json (e.g. merged over from a v1 branch) would hide a new newest
+  // release from `npm install`. This only verifies; the field is committed by
+  // hand so the branch stays self-describing.
+  let legacyTag = '';
+  pending('npm dist-tag');
+  const distTags = runNetwork('npm', ['view', npmName, 'dist-tags', '--json'], {
+    settled: (r) => r.out.includes('E404') || npmAuthError(r),
+  });
+  const publishTag = pkg.publishConfig?.tag;
+  let tags = {};
+  let tagsParsed = true;
+  if (distTags.status === 0) {
+    try {
+      tags = JSON.parse(distTags.stdout);
+    } catch {
+      tagsParsed = false;
+    }
+  }
+  if (!tagsParsed) {
+    bad('could not parse `npm view dist-tags --json` output');
+    note(distTags.out);
+    failed = true;
+  } else if (distTags.status === 0 || distTags.out.includes('E404')) {
+    const latest = tags.latest;
+    if (latest && compareVersions(version, latest) < 0) {
+      legacyTag = `legacy-v${majorOf(version)}`;
+      const current = tags[legacyTag];
+      if (publishTag !== legacyTag) {
+        bad(
+          `${version} is below latest ${latest}; package.json needs publishConfig.tag ${legacyTag}` +
+            (publishTag ? `, has ${publishTag}` : '')
+        );
+        note(`npm pkg set publishConfig.tag=${legacyTag}`);
+        failed = true;
+      } else if (current && compareVersions(version, current) < 0) {
+        bad(`${legacyTag} is already at ${current}; ${version} would move it backwards`);
+        failed = true;
+      } else {
+        ok(`npm dist-tag ${legacyTag}`, `latest stays ${latest}${current ? `, ${legacyTag} was ${current}` : ''}`);
+      }
+    } else if (publishTag && LEGACY_TAG.test(publishTag)) {
+      bad(`package.json publishConfig.tag is ${publishTag}, but ${version} would be the newest release`);
+      note('npm pkg delete publishConfig.tag');
+      failed = true;
+    } else {
+      ok(`npm dist-tag ${publishTag ?? 'latest'}`, latest ? `was ${latest}` : 'first publish');
+    }
+  } else if (npmAuthError(distTags)) {
+    bad(NPM_AUTH_HINT);
+    failed = true;
+  } else {
+    bad(`could not read ${npmName} dist-tags from npm`);
+    note(distTags.out);
+    failed = true;
+  }
+
   const changes = run('git', ['status', '--short', '--untracked-files=no']).stdout.replace(/\n+$/, '');
   if (!changes) {
     bad('no tracked changes to commit');
@@ -649,9 +798,13 @@ async function release(args) {
     fail('git_release: invalid choice');
     return 2;
   }
+  // A legacy release must not take GitHub's "Latest" badge from the newest
+  // major; gh otherwise marks the just-created release as latest.
+  if (legacyTag) ghArgs.push('--latest=false');
   const ghArgsText = ghArgs.join(' ');
 
-  const ship = await ask(`\n  ship ${c.bold}${tag}${c.reset}? [y/N] `);
+  const shipAs = legacyTag ? ` as npm ${c.bold}${legacyTag}${c.reset}` : '';
+  const ship = await ask(`\n  ship ${c.bold}${tag}${c.reset}${shipAs}? [y/N] `);
   if (ship !== 'y' && ship !== 'Y') {
     fail('git_release: aborted');
     return 2;
@@ -901,14 +1054,50 @@ async function approve(args) {
     }
   }
 
+  // Diff base: `latest` for a normal release; for a legacy one (a 1.x fix
+  // staged after 2.x shipped) the highest published version below the staged
+  // one, so 1.8.2 diffs against 1.8.1 rather than against 2.x.
   pending('previous release');
   let prev = '';
-  const view = runNetwork('npm', ['view', npmName, 'version'], {
+  // Set when the staged dist-tag contradicts the version order. npm 12 refuses
+  // to stage a lower version under `latest`, but CI may still run npm 11,
+  // which does not, so approval is blocked here; rejecting stays possible.
+  let tagProblem = '';
+  const view = runNetwork('npm', ['view', npmName, 'dist-tags.latest', 'versions', '--json'], {
     settled: (r) => r.out.includes('E404') || npmAuthError(r),
   });
   if (view.status === 0) {
-    prev = view.stdout.trim();
-    ok('previous release', prev);
+    let info;
+    try {
+      info = JSON.parse(view.stdout);
+    } catch {
+      bad('could not parse `npm view` output');
+      note(view.out);
+      return 1;
+    }
+    const latest = info['dist-tags.latest'] ?? '';
+    const versions = [].concat(info.versions ?? []);
+    if (latest && compareVersions(version, latest) < 0) {
+      prev = versions
+        .filter((v) => compareVersions(v, version) < 0)
+        .sort(compareVersions)
+        .pop() ?? '';
+      ok('previous release', prev ? `${prev}  (legacy; latest is ${latest})` : `none below ${version}, skipping diff`);
+    } else {
+      prev = latest;
+      ok('previous release', prev);
+    }
+    const isLower = latest && compareVersions(version, latest) < 0;
+    if (isLower && (!distTag || distTag === 'latest')) {
+      tagProblem =
+        `staged under ${distTag ? 'tag latest' : 'no tag (npm defaults to latest)'}, ` +
+        `but ${version} is below latest ${latest}; it would replace ${latest} for every install. ` +
+        `Reject, set publishConfig.tag=legacy-v${majorOf(version)}, release again`;
+    } else if (!isLower && distTag && LEGACY_TAG.test(distTag)) {
+      tagProblem =
+        `staged under tag ${distTag}, but ${version} would be the newest release; ` +
+        `reject, remove publishConfig.tag, release again`;
+    }
   } else if (view.out.includes('E404')) {
     ok('previous release', 'none; first publish, skipping diff');
   } else {
@@ -930,7 +1119,12 @@ async function approve(args) {
     return otp ? ['--otp', otp] : [];
   };
 
-  const reply = await ask(`\n  approve ${c.bold}${npmName}@${version}${c.reset}? [y/N] `);
+  // A wrong dist-tag cannot be approved; skip straight to the guarded reject.
+  if (tagProblem) {
+    process.stdout.write('\n');
+    bad(tagProblem);
+  }
+  const reply = tagProblem ? 'n' : await ask(`\n  approve ${c.bold}${npmName}@${version}${c.reset}? [y/N] `);
   if (reply === 'y' || reply === 'Y') {
     const approveArgs = ['stage', 'approve', id, ...(await otpArgs())];
     process.stdout.write('\n');
